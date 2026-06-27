@@ -17,6 +17,16 @@ Implemented for prototype hardening:
 - Private local storage for assessment and background-check exports.
 - SQLite backup before structural migration.
 - Dependency audits for Composer and npm.
+- Phase D runbook and demo script.
+- Automated local Phase D readiness script: `./scripts/check-phase-d.sh`.
+
+## Phase D Etappen
+
+1. Release-Baseline: tests, typecheck, build, local sanity.
+2. Security und Privacy Check: env, private storage, no sensitive tracked files, anonymized-only demo.
+3. Deployment-Paket: docs, start/check scripts, demo script, repository readiness.
+4. Online-Schaltung: GitHub push, hosting configuration, public demo URL.
+5. Demo-Abnahme: guided walkthrough, browser checks, stakeholder feedback.
 
 ## Required Before Real Sensitive Data Goes Online
 

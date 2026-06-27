@@ -46,6 +46,28 @@ node_modules/.bin/nuxi typecheck
 node_modules/.bin/nuxt build
 ```
 
+Full Phase D readiness check:
+
+```bash
+./scripts/check-phase-d.sh
+```
+
+## Phase D Go-Live
+
+Phase D is tracked in:
+
+- `docs/phase-d-go-live-runbook.md`
+- `docs/demo-script.md`
+- `docs/deployment-readiness.md`
+
+Expected Phase D stages:
+
+1. Release baseline
+2. Security and privacy check
+3. Deployment package
+4. Online publication
+5. Demo acceptance
+
 ## Current Caveats
 
 - The prototype is suitable for anonymized pilot data, not real sensitive production data.
