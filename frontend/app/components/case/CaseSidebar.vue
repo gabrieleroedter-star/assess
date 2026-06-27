@@ -20,6 +20,8 @@ const props = defineProps<{
   selectedReportType: ReportType
   selectedBranding: BrandingId
   brandingProfiles: BrandingProfile[]
+  qualityLabel: string
+  qualityStatus: string
 }>()
 
 const emit = defineEmits<{
@@ -64,6 +66,28 @@ const selectedBrandingProfile = computed(() => {
       <p class="hint">
         Im Prototyp lokal. Spaeter wird daraus Account-, Case- und Datenbankverwaltung.
       </p>
+    </section>
+
+    <section class="panel compact case-command">
+      <p class="eyebrow">Steuerung</p>
+      <div class="case-command-status">
+        <span :class="['status-dot', qualityStatus]" />
+        <strong>{{ qualityLabel }}</strong>
+      </div>
+      <dl>
+        <div>
+          <dt>Bericht</dt>
+          <dd>{{ selectedReportTypeOption.title }}</dd>
+        </div>
+        <div>
+          <dt>Branding</dt>
+          <dd>{{ selectedBrandingProfile.name }}</dd>
+        </div>
+        <div>
+          <dt>Profilstatus</dt>
+          <dd>{{ profileAccounts.find(profile => profile.id === activeProfileId)?.status ?? 'Entwurf' }}</dd>
+        </div>
+      </dl>
     </section>
 
     <section class="panel compact">

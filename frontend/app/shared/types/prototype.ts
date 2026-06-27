@@ -5,6 +5,7 @@ export type Evidence = 'hoch' | 'mittel' | 'niedrig'
 export type ReportType = 'selection' | 'development' | 'teamfit'
 export type ExportFormat = 'pdf' | 'docx' | 'html'
 export type EntityType = 'person' | 'organization' | 'role' | 'location' | 'date' | 'other'
+export type DashboardStatus = 'ready' | 'warning' | 'blocked' | 'neutral'
 
 export interface BrandingProfile {
   id: BrandingId
@@ -110,4 +111,56 @@ export interface CaseMeta {
   subjectKey: string
   role: string
   organization: string
+}
+
+export interface DashboardKpi {
+  label: string
+  value: string
+  detail: string
+  status: DashboardStatus
+}
+
+export interface DashboardStep {
+  id: Workspace
+  label: string
+  detail: string
+  status: DashboardStatus
+}
+
+export interface DashboardAction {
+  label: string
+  workspace: Workspace
+  kind: 'navigate' | 'generate' | 'export'
+}
+
+export interface DashboardGate {
+  label: string
+  detail: string
+  status: DashboardStatus
+}
+
+export interface DocumentWorkflowStep {
+  number: string
+  title: string
+  detail: string
+  status: DashboardStatus
+}
+
+export interface ResearchCoverageItem {
+  label: string
+  detail: string
+  status: DashboardStatus
+}
+
+export interface ReportQualityItem {
+  label: string
+  detail: string
+  status: DashboardStatus
+}
+
+export interface FeedbackGuideCard {
+  title: string
+  audience: string
+  body: string
+  checkpoints: string[]
 }

@@ -4,22 +4,35 @@ import type {
   AnonymizationEntity,
   BrandingId,
   BrandingProfile,
+  DashboardAction,
+  DashboardGate,
+  DashboardKpi,
+  DashboardStep,
+  DocumentWorkflowStep,
   CompetencyFinding,
   ExportFormat,
+  FeedbackGuideCard,
   Instrument,
   Metric,
   ProfileAccount,
   ReadinessCheck,
   Recommendation,
+  ReportQualityItem,
   ReportChapter,
   ReportType,
   ReportTypeOption,
+  ResearchCoverageItem,
   ResearchSource,
   SynthesisBlock,
   UploadSlot,
   Workspace,
 } from './shared/types/prototype'
+import DocumentIntakeWorkflow from './components/assessment/DocumentIntakeWorkflow.vue'
 import CaseSidebar from './components/case/CaseSidebar.vue'
+import DashboardOverview from './components/dashboard/DashboardOverview.vue'
+import ResearchWorkflowPanel from './components/research/ResearchWorkflowPanel.vue'
+import FeedbackGuidesPanel from './components/report/FeedbackGuidesPanel.vue'
+import ReportQualityPanel from './components/report/ReportQualityPanel.vue'
 import WorkbenchHeader from './components/shell/WorkbenchHeader.vue'
 import { anonymizeText, buildAnonymizationKeyMarkdown } from './utils/anonymization'
 import { buildAssessmentInputPayloads, buildCasePayload } from './utils/backend-payloads'
@@ -30,6 +43,13 @@ import {
   safeFilePart,
 } from './utils/report-formatting'
 import { buildPrototypeExportState, parsePrototypeExportState } from './utils/prototype-state'
+
+useHead({
+  title: 'Executive and Talent Assessment Intelligence',
+  meta: [
+    { name: 'viewport', content: 'width=device-width, initial-scale=1' },
+  ],
+})
 
 const workspaces: Array<{ id: Workspace, label: string }> = [
   { id: 'assessment', label: 'Assessment' },
@@ -115,6 +135,7 @@ const backendExportStatus = ref('')
 const backendExportError = ref('')
 const backendExportDownloadUrl = ref('')
 const backendBusy = ref(false)
+const documentsReviewed = ref(false)
 
 const profileAccounts = reactive<ProfileAccount[]>([
   {
@@ -552,8 +573,20 @@ const uploadedFileCount = computed(() => {
   return uploadSlots.reduce((total, slot) => total + slot.files.length, 0)
 })
 
+const requiredUploadCount = computed(() => {
+  return uploadSlots.filter(slot => slot.required).length
+})
+
+const completedRequiredUploadCount = computed(() => {
+  return uploadSlots.filter(slot => slot.required && slot.files.length > 0).length
+})
+
 const missingRequiredUploads = computed(() => {
   return uploadSlots.filter(slot => slot.required && slot.files.length === 0)
+})
+
+const missingRequiredUploadLabels = computed(() => {
+  return missingRequiredUploads.value.map(slot => slot.label)
 })
 
 const availableInstrumentCount = computed(() => {
@@ -586,6 +619,299 @@ const dataQuality = computed(() => {
     detail: 'Soll-Profil, Rollenbezug und mehrere Instrumente liegen vor.',
     status: 'ready',
   }
+})
+
+const approvalGateCount = computed(() => {
+  return [
+    anonymizedConfirmed.value,
+    interpretationReviewed.value,
+    finalApproved.value,
+    exportReviewedBy.value.trim().length > 0,
+    exportReviewNote.value.trim().length > 0,
+  ].filter(Boolean).length
+})
+
+const dashboardKpis = computed<DashboardKpi[]>(() => {
+  return [
+    {
+      label: 'Pflichtprofile',
+      value: `${completedRequiredUploadCount.value}/${requiredUploadCount.value}`,
+      detail: missingRequiredUploads.value.length
+        ? `Offen: ${missingRequiredUploads.value.map(slot => slot.label).join(', ')}`
+        : `${uploadedFileCount.value} Datei(en) insgesamt hochgeladen`,
+      status: missingRequiredUploads.value.length ? 'blocked' : 'ready',
+    },
+    {
+      label: 'Instrumente',
+      value: `${availableInstrumentCount.value}/${instruments.length}`,
+      detail: hasSollProfile.value ? 'Soll-Profil vorhanden' : 'Soll-Profil fehlt',
+      status: hasSollProfile.value && availableInstrumentCount.value >= 3 ? 'ready' : 'warning',
+    },
+    {
+      label: 'Bericht',
+      value: reportGenerated.value ? 'Erstellt' : 'Entwurf',
+      detail: reportGenerated.value ? `Letzte Erstellung: ${reportGeneratedAt.value}` : 'Noch nicht aus Dokumenten generiert',
+      status: reportGenerated.value ? 'ready' : 'neutral',
+    },
+    {
+      label: 'Freigabe',
+      value: `${approvalGateCount.value}/5`,
+      detail: exportApprovalReady.value ? 'Export freigegeben' : 'Review und finale Empfehlung offen',
+      status: exportApprovalReady.value ? 'ready' : 'warning',
+    },
+  ]
+})
+
+const dashboardSteps = computed<DashboardStep[]>(() => {
+  return [
+    {
+      id: 'assessment',
+      label: 'Assessment',
+      detail: missingRequiredUploads.value.length
+        ? `${missingRequiredUploads.value.length} Pflichtslot(s) offen`
+        : 'Profile bereit fuer Synthese',
+      status: missingRequiredUploads.value.length ? 'blocked' : 'ready',
+    },
+    {
+      id: 'anonymize',
+      label: 'Anonymisierung',
+      detail: anonymizationPrepared.value ? 'Schluessel vorbereitet' : 'Schluessel noch vorbereiten',
+      status: anonymizationPrepared.value ? 'ready' : 'warning',
+    },
+    {
+      id: 'research',
+      label: 'Background-Check',
+      detail: researchBrief.targetName.trim() ? 'Suchbriefing personalisiert' : 'Briefing als Vorlage bereit',
+      status: researchBrief.targetName.trim() ? 'ready' : 'neutral',
+    },
+    {
+      id: 'reports',
+      label: 'Report',
+      detail: exportApprovalReady.value ? 'Export moeglich' : reportGenerated.value ? 'Review offen' : 'Entwurf fehlt',
+      status: exportApprovalReady.value ? 'ready' : reportGenerated.value ? 'warning' : 'neutral',
+    },
+  ]
+})
+
+const dashboardNextAction = computed<DashboardAction>(() => {
+  if (missingRequiredUploads.value.length) {
+    return {
+      label: `Pflichtdokumente hochladen: ${missingRequiredUploads.value.map(slot => slot.label).join(', ')}`,
+      workspace: 'assessment',
+      kind: 'navigate',
+    }
+  }
+
+  if (!reportGenerated.value) {
+    if (uploadedFileCount.value && !documentsReviewed.value) {
+      return {
+        label: 'Dokumentenlage und Erkennung im Assessment-Bereich pruefen',
+        workspace: 'assessment',
+        kind: 'navigate',
+      }
+    }
+
+    return {
+      label: 'Bericht aus den hochgeladenen Dokumenten erstellen',
+      workspace: 'assessment',
+      kind: 'generate',
+    }
+  }
+
+  if (!anonymizedConfirmed.value || !interpretationReviewed.value || !finalApproved.value) {
+    return {
+      label: 'Finalen Review und Freigaben im Report abschliessen',
+      workspace: 'reports',
+      kind: 'navigate',
+    }
+  }
+
+  return {
+    label: backendCaseId.value ? 'Backend-Export erstellen' : 'PDF-Dialog fuer lokalen Export oeffnen',
+    workspace: 'reports',
+    kind: 'export',
+  }
+})
+
+const dashboardGates = computed<DashboardGate[]>(() => {
+  return [
+    {
+      label: 'Anonymisierte Datenbasis',
+      detail: anonymizedConfirmed.value
+        ? 'Datenbasis ist fuer Review und Export bestaetigt.'
+        : 'Vor Export bestaetigen, dass keine identifizierenden Originaldaten im Reportprozess verbleiben.',
+      status: anonymizedConfirmed.value ? 'ready' : 'warning',
+    },
+    {
+      label: 'Pflichtprofile vollstaendig',
+      detail: missingRequiredUploads.value.length
+        ? `Es fehlen noch: ${missingRequiredUploads.value.map(slot => slot.label).join(', ')}.`
+        : 'Hogan, BIP und adPersonam sind fuer die Synthese vorhanden.',
+      status: missingRequiredUploads.value.length ? 'blocked' : 'ready',
+    },
+    {
+      label: 'Soll-Ist-Referenz',
+      detail: hasSollProfile.value
+        ? 'Rollenanforderung und adPersonam Soll-Profil sind als Fit-Referenz verfuegbar.'
+        : 'Ohne Soll-Profil bleibt die Rollenfit-Aussage nur eingeschraenkt belastbar.',
+      status: hasSollProfile.value ? 'ready' : 'blocked',
+    },
+    {
+      label: 'Dokumentenreview',
+      detail: documentsReviewed.value
+        ? 'Hochgeladene Unterlagen und Erkennung wurden fuer die Synthese bestaetigt.'
+        : 'Nach dem Upload die Dokumentenlage im Assessment-Bereich bestaetigen.',
+      status: documentsReviewed.value ? 'ready' : uploadedFileCount.value ? 'warning' : 'neutral',
+    },
+    {
+      label: 'Interpretationsreview',
+      detail: interpretationReviewed.value
+        ? 'Red Flags, offene Fragen und integrierte Interpretation wurden fachlich geprueft.'
+        : 'Vor dem Client-Report fachliche Plausibilisierung der Synthese abschliessen.',
+      status: interpretationReviewed.value ? 'ready' : 'warning',
+    },
+    {
+      label: 'Background-Check getrennt',
+      detail: researchBrief.targetName.trim()
+        ? 'Research-Ziel ist benannt; Background-Check bleibt als separater Bericht gefuehrt.'
+        : 'Search-Prompt ist vorbereitet; konkrete Person erst im separaten Research-Schritt eintragen.',
+      status: researchBrief.targetName.trim() ? 'ready' : 'neutral',
+    },
+    {
+      label: 'Exportfreigabe',
+      detail: exportApprovalReady.value
+        ? 'Review-Notiz, Anonymisierung, Interpretation und Empfehlung sind freigegeben.'
+        : 'Export bleibt gesperrt, bis alle Freigabefelder im Report-Bereich erfuellt sind.',
+      status: exportApprovalReady.value ? 'ready' : 'warning',
+    },
+  ]
+})
+
+const documentWorkflowSteps = computed<DocumentWorkflowStep[]>(() => {
+  return [
+    {
+      number: '01',
+      title: 'Dokumente hochladen',
+      detail: missingRequiredUploads.value.length
+        ? `${missingRequiredUploads.value.length} Pflichtslot(s) offen.`
+        : 'Pflichtprofile sind vorhanden.',
+      status: missingRequiredUploads.value.length ? 'blocked' : 'ready',
+    },
+    {
+      number: '02',
+      title: 'Erkennung pruefen',
+      detail: backendDetectedInstruments.value.length
+        ? `${backendDetectedInstruments.value.length} Instrumente erkannt.`
+        : 'Erkennung startet nach Backend-Synchronisation.',
+      status: backendDetectedInstruments.value.length ? 'ready' : uploadedFileCount.value ? 'warning' : 'neutral',
+    },
+    {
+      number: '03',
+      title: 'Qualitaet bestaetigen',
+      detail: documentsReviewed.value
+        ? 'Dokumentenlage und Erkennung wurden bestaetigt.'
+        : 'Review der Dokumentenlage noch offen.',
+      status: documentsReviewed.value ? 'ready' : uploadedFileCount.value ? 'warning' : 'neutral',
+    },
+    {
+      number: '04',
+      title: 'Bericht generieren',
+      detail: reportGenerated.value
+        ? 'Berichtsvorschau liegt vor.'
+        : 'Generator ist bereit, sobald Pflichtprofile vollstaendig sind.',
+      status: reportGenerated.value ? 'ready' : missingRequiredUploads.value.length ? 'blocked' : 'warning',
+    },
+  ]
+})
+
+const researchCoverageItems = computed<ResearchCoverageItem[]>(() => {
+  return [
+    {
+      label: 'Research-Ziel',
+      detail: researchBrief.targetName.trim()
+        ? 'Person und Kontext sind fuer den nicht-anonymen Research-Schritt benannt.'
+        : 'Konkreten Namen erst im getrennten Background-Check erfassen.',
+      status: researchBrief.targetName.trim() ? 'ready' : 'warning',
+    },
+    {
+      label: 'Quellenkategorien',
+      detail: 'Company, Profil, Register, News, Publikationen, Reputation und Kontext sind im Prompt abgedeckt.',
+      status: 'ready',
+    },
+    {
+      label: 'Fakten/Inferenz-Trennung',
+      detail: 'Der Prompt verlangt Trennung von Fakten, Meinungen, Inferenz und Hypothesen.',
+      status: 'ready',
+    },
+    {
+      label: 'Offene Fragen',
+      detail: researchBrief.question.trim()
+        ? 'Research-Frage ist formuliert und kann in Interviewfragen uebersetzt werden.'
+        : 'Research-Frage fehlt noch.',
+      status: researchBrief.question.trim() ? 'ready' : 'blocked',
+    },
+  ]
+})
+
+const reportQualityItems = computed<ReportQualityItem[]>(() => {
+  return [
+    {
+      label: 'Berichtstyp gesetzt',
+      detail: `${selectedReportTypeOption.value.title} fuer ${selectedReportTypeOption.value.audience}.`,
+      status: 'ready',
+    },
+    {
+      label: 'Berichtsvorschau',
+      detail: reportGenerated.value
+        ? `Erstellt am ${reportGeneratedAt.value}.`
+        : 'Noch nicht aus Dokumenten generiert.',
+      status: reportGenerated.value ? 'ready' : 'warning',
+    },
+    {
+      label: 'Kapitelstruktur',
+      detail: `${reportChapters.filter(chapter => chapter.state === 'befuellt').length}/${reportChapters.length} Kapitel sind befuellt.`,
+      status: reportChapters.every(chapter => chapter.state === 'befuellt') ? 'ready' : 'warning',
+    },
+    {
+      label: 'Review-Freigaben',
+      detail: exportApprovalReady.value
+        ? 'Anonymisierung, Interpretation, Empfehlung und Review-Notiz sind freigegeben.'
+        : 'Mindestens eine Review-Bedingung ist noch offen.',
+      status: exportApprovalReady.value ? 'ready' : 'blocked',
+    },
+    {
+      label: 'Exportformat',
+      detail: finalFormatReady.value
+        ? `${selectedExportFormat.value.toUpperCase()} ist fuer diesen Stand moeglich.`
+        : 'PDF/DOCX erst bei ausreichender Datenbasis; HTML als Reviewfassung nutzen.',
+      status: finalFormatReady.value ? 'ready' : 'warning',
+    },
+  ]
+})
+
+const feedbackGuideCards = computed<FeedbackGuideCard[]>(() => {
+  return [
+    {
+      title: 'Auftraggeber-Gespraech',
+      audience: 'CHRO / CEO / Hiring Committee',
+      body: reportClientFeedbackGuide.value,
+      checkpoints: [
+        `Empfehlung: ${reportRecommendation.value}`,
+        `Red Flags priorisieren: ${reportRedFlags.value.length}`,
+        `Offene Fragen klaeren: ${reportOpenQuestions.value.length}`,
+      ],
+    },
+    {
+      title: 'Feedback an assessierte Person',
+      audience: 'Talent / Kandidatin / Coachee',
+      body: reportAssessedFeedbackGuide.value,
+      checkpoints: [
+        'Staerken zuerst konkret spiegeln',
+        'Entwicklungsfeld als steuerbaren Hebel formulieren',
+        'Naechsten Entwicklungsschritt messbar vereinbaren',
+      ],
+    },
+  ]
 })
 
 const executiveHeadline = computed(() => {
@@ -919,11 +1245,17 @@ const uploadSlotFiles = (slot: UploadSlot, event: Event) => {
 
   uploadFilesBySlot[slot.id] = mergedFiles
   slot.files = mergedFiles.map(file => file.name)
+  documentsReviewed.value = false
 }
 
 const removeUploadFile = (slot: UploadSlot, fileName: string) => {
   uploadFilesBySlot[slot.id] = (uploadFilesBySlot[slot.id] ?? []).filter(file => file.name !== fileName)
   slot.files = slot.files.filter(name => name !== fileName)
+  documentsReviewed.value = false
+}
+
+const confirmDocumentReview = () => {
+  documentsReviewed.value = uploadedFileCount.value > 0
 }
 
 const anonymizationFileUpload = (event: Event) => {
@@ -1147,6 +1479,7 @@ const createProfile = () => {
   finalApproved.value = false
   anonymizedConfirmed.value = false
   interpretationReviewed.value = false
+  documentsReviewed.value = false
 }
 
 const updateCaseField = (field: keyof typeof caseMeta, value: string) => {
@@ -1186,6 +1519,8 @@ watch(
         :selected-report-type="selectedReportType"
         :selected-branding="selectedBranding"
         :branding-profiles="brandingProfiles"
+        :quality-label="dataQuality.label"
+        :quality-status="dataQuality.status"
         @select-workspace="activeWorkspace = $event"
         @select-profile="selectProfile"
         @create-profile="createProfile"
@@ -1195,6 +1530,23 @@ watch(
       />
 
       <section class="content">
+        <DashboardOverview
+          :case-title="caseMeta.title"
+          :subject-key="caseMeta.subjectKey"
+          :role="caseMeta.role"
+          :organization="caseMeta.organization"
+          :quality-label="dataQuality.label"
+          :quality-detail="dataQuality.detail"
+          :quality-status="dataQuality.status"
+          :kpis="dashboardKpis"
+          :steps="dashboardSteps"
+          :next-action="dashboardNextAction"
+          :gates="dashboardGates"
+          @select-workspace="activeWorkspace = $event"
+          @generate-report="generateReportFromDocuments"
+          @export-report="exportReport"
+        />
+
         <section v-if="activeWorkspace === 'assessment'" class="workspace-section" aria-labelledby="assessment-heading">
           <div class="section-heading">
             <p class="eyebrow">Assessment Workspace</p>
@@ -1243,111 +1595,33 @@ watch(
             </section>
           </div>
 
-          <section class="panel">
-            <div class="upload-summary">
-              <div>
-                <h3>Profile und Dokumente hochladen</h3>
-                <p class="hint">
-                  Upload-Slots fuer anonymisierte Hogan-, BIP-, adPersonam-, CV- und Zeugnisdateien. Unterstuetzt: PDF, DOCX, TXT, MD, CSV. Beim Bericht-Erstellen werden Dateien ans Backend uebertragen.
-                </p>
-              </div>
-              <strong>{{ uploadedFileCount }} Dateien</strong>
-            </div>
-
-            <div class="upload-grid">
-              <article v-for="slot in uploadSlots" :key="slot.id" class="upload-card">
-                <div>
-                  <h4>{{ slot.label }}</h4>
-                  <p>{{ slot.description }}</p>
-                  <span :class="['upload-status', slot.files.length ? 'ready' : slot.required ? 'blocked' : 'warning']">
-                    {{ slot.files.length ? 'vorhanden' : slot.required ? 'erforderlich' : 'optional' }}
-                  </span>
-                </div>
-
-                <label :for="`upload-${slot.id}`" class="file-button">
-                  Datei auswaehlen
-                </label>
-                <input
-                  :id="`upload-${slot.id}`"
-                  :accept="slot.accepted"
-                  type="file"
-                  multiple
-                  class="file-input"
-                  @change="uploadSlotFiles(slot, $event)"
-                >
-
-                <ul v-if="slot.files.length" class="file-list">
-                  <li v-for="fileName in slot.files" :key="fileName">
-                    <span>{{ fileName }}</span>
-                    <button type="button" @click="removeUploadFile(slot, fileName)">Entfernen</button>
-                  </li>
-                </ul>
-              </article>
-            </div>
-
-            <p v-if="missingRequiredUploads.length" class="quality-box warning upload-warning">
-              <strong>Pflichtdokumente fehlen</strong>
-              <span>
-                Noch offen: {{ missingRequiredUploads.map(slot => slot.label).join(', ') }}.
-              </span>
-            </p>
-
-            <div class="generator-panel">
-              <div>
-                <p class="eyebrow">Generator</p>
-                <h3>Bericht aus Dokumenten erstellen</h3>
-                <p>
-                  Erstellt im Prototyp eine strukturierte Berichtsvorschau fuer
-                  <strong>{{ selectedReportTypeOption.title }}</strong>.
-                  Die anonymisierten Texte werden jetzt zusaetzlich an das Laravel-Backend uebergeben.
-                </p>
-                <small>Zielgruppe: {{ selectedReportTypeOption.audience }}</small>
-              </div>
-              <div class="generator-actions">
-                <button type="button" class="secondary-action inline" :disabled="backendBusy" @click="saveCaseToBackend">
-                  Case im Backend sichern
-                </button>
-                <button type="button" class="primary-action" :disabled="backendBusy" @click="generateReportFromDocuments">
-                  {{ backendBusy ? 'Backend arbeitet ...' : 'Bericht erstellen' }}
-                </button>
-              </div>
-            </div>
-
-            <div class="backend-status" aria-live="polite">
-              <strong>{{ backendCaseLabel }}</strong>
-              <span v-if="backendSyncStatus" class="success-message">{{ backendSyncStatus }}</span>
-              <span v-if="backendUploadSummary">{{ backendUploadSummary }}</span>
-              <span v-if="backendSyncError" class="error-message">{{ backendSyncError }}</span>
-              <span v-if="backendDraftReadiness">
-                Draft-Status: {{ backendDraftReadiness }}
-              </span>
-              <span v-if="backendDetectedInstruments.length">
-                Erkannt: {{ backendDetectedInstruments.join(', ') }}
-              </span>
-              <span v-if="backendNormalizedProfiles.length">
-                Normalisiert: {{ backendNormalizedProfiles.join(', ') }}
-              </span>
-              <span v-if="backendRecommendation">
-                Empfehlung: {{ backendRecommendation }}
-              </span>
-              <span v-if="backendRedFlags.length">
-                Red Flags: {{ backendRedFlags.length }}
-              </span>
-              <span v-if="backendOpenQuestions.length">
-                Offene Fragen: {{ backendOpenQuestions.length }}
-              </span>
-              <span v-if="backendMissingInputs.length">
-                Offen: {{ backendMissingInputs.join(', ') }}
-              </span>
-              <div v-if="backendReadinessChecklist.length" class="readiness-checklist">
-                <article v-for="check in backendReadinessChecklist" :key="check.id" :class="['readiness-check', check.status]">
-                  <strong>{{ check.label }}</strong>
-                  <span>{{ check.status === 'fulfilled' ? 'erfuellt' : 'offen' }}</span>
-                  <small>{{ check.detail }}</small>
-                </article>
-              </div>
-            </div>
-          </section>
+          <DocumentIntakeWorkflow
+            :steps="documentWorkflowSteps"
+            :upload-slots="uploadSlots"
+            :uploaded-file-count="uploadedFileCount"
+            :missing-required-labels="missingRequiredUploadLabels"
+            :report-title="selectedReportTypeOption.title"
+            :report-audience="selectedReportTypeOption.audience"
+            :backend-busy="backendBusy"
+            :backend-case-label="backendCaseLabel"
+            :backend-sync-status="backendSyncStatus"
+            :backend-upload-summary="backendUploadSummary"
+            :backend-sync-error="backendSyncError"
+            :backend-draft-readiness="backendDraftReadiness"
+            :backend-detected-instruments="backendDetectedInstruments"
+            :backend-normalized-profiles="backendNormalizedProfiles"
+            :backend-recommendation="backendRecommendation"
+            :backend-red-flags="backendRedFlags"
+            :backend-open-questions="backendOpenQuestions"
+            :backend-missing-inputs="backendMissingInputs"
+            :backend-readiness-checklist="backendReadinessChecklist"
+            :documents-reviewed="documentsReviewed"
+            @upload-files="uploadSlotFiles"
+            @remove-upload-file="removeUploadFile"
+            @save-case="saveCaseToBackend"
+            @generate-report="generateReportFromDocuments"
+            @confirm-review="confirmDocumentReview"
+          />
 
           <section class="panel">
             <h3>Anonymisierte Eingaben</h3>
@@ -1571,6 +1845,14 @@ watch(
             </p>
           </div>
 
+          <ResearchWorkflowPanel
+            :coverage-items="researchCoverageItems"
+            :sources="researchSources"
+            :prompt-copied="promptCopied"
+            :compiled-prompt="compiledResearchPrompt"
+            @copy-prompt="copyResearchPrompt"
+          />
+
           <div class="grid two">
             <section class="panel">
               <h3>Research Brief</h3>
@@ -1591,56 +1873,35 @@ watch(
             </section>
 
             <section class="panel">
-              <h3>Quellen</h3>
-              <div class="source-list">
-                <article v-for="source in researchSources" :key="source.title" class="source-row">
-                  <div>
-                    <strong>{{ source.title }}</strong>
-                    <a :href="source.url">{{ source.url }}</a>
-                  </div>
-                  <span :class="['evidence-pill', source.relevance]">{{ source.relevance }}</span>
-                </article>
-              </div>
+              <h3>Prompt redigieren</h3>
+              <p class="hint">
+                Die Vorlage kann je Mandat angepasst werden. Der finale Prompt oben setzt Person, Organisation und Rollenkontext automatisch ein.
+              </p>
+              <label for="research-prompt">Prompt-Vorlage</label>
+              <textarea id="research-prompt" v-model="researchBrief.prompt" rows="18" />
             </section>
           </div>
 
-          <section class="panel">
-            <div class="prompt-header">
-              <div>
-                <h3>Search-Tool Prompt</h3>
-                <p class="hint">
-                  Verbesserte Vorlage mit Quellenpflicht, Datenschutzgrenzen, Fakten-/Inferenztrennung und Entscheidungslogik.
-                </p>
-              </div>
-              <button type="button" class="secondary-action inline" @click="copyResearchPrompt">
-                {{ promptCopied ? 'Prompt kopiert' : 'Prompt kopieren' }}
-              </button>
-            </div>
-
-            <label for="research-prompt">Prompt-Vorlage</label>
-            <textarea id="research-prompt" v-model="researchBrief.prompt" rows="18" />
-
-            <details class="compiled-prompt">
-              <summary>Finalen Prompt mit Platzhaltern anzeigen</summary>
-              <pre>{{ compiledResearchPrompt }}</pre>
-            </details>
-          </section>
-
-          <section class="panel">
-            <h3>Background-Check Output</h3>
+          <section class="panel background-output-map">
+            <p class="eyebrow">Background-Check Output</p>
+            <h3>Separater Report-Aufbau</h3>
             <div class="check-grid">
-              <div>
+              <article>
                 <strong>Executive Summary</strong>
-                <p>Der Background-Check wird als separater Report mit Quellen, Annahmen und Inferenzmarkierung aufgebaut.</p>
-              </div>
-              <div>
+                <p>Quellenbasierte Lageeinschaetzung mit Entscheidungsrelevanz fuer CHRO/CEO.</p>
+              </article>
+              <article>
+                <strong>Source Coverage</strong>
+                <p>Nachweis, welche Quellenkategorien durchsucht wurden und welche Luecken bleiben.</p>
+              </article>
+              <article>
                 <strong>Red Flags</strong>
-                <p>Diskrepanzen, Rollenwechsel, Reputationsrisiken und offene Pruefpunkte werden gesondert markiert.</p>
-              </div>
-              <div>
+                <p>Diskrepanzen, Rollenwechsel, Reputationsrisiken und offene Pruefpunkte separat markiert.</p>
+              </article>
+              <article>
                 <strong>Gespraechsfragen</strong>
-                <p>Offene Punkte werden in konkrete Assessment- und Stakeholderfragen uebersetzt.</p>
-              </div>
+                <p>Offene Punkte werden in konkrete Assessment-, Referenz- und Stakeholderfragen uebersetzt.</p>
+              </article>
             </div>
           </section>
         </section>
@@ -1723,6 +1984,15 @@ watch(
             </div>
           </section>
 
+          <ReportQualityPanel
+            :items="reportQualityItems"
+            :export-ready="exportApprovalReady"
+            :final-format-ready="finalFormatReady"
+            :backend-busy="backendBusy"
+            :backend-case-id="backendCaseId"
+            @export-report="exportReport"
+          />
+
           <section class="panel report-builder">
             <div class="prompt-header">
               <div>
@@ -1760,6 +2030,8 @@ watch(
               </article>
             </div>
           </section>
+
+          <FeedbackGuidesPanel :guides="feedbackGuideCards" />
 
           <section class="panel compact approval-panel">
             <p class="eyebrow">Freigabe</p>
@@ -2261,7 +2533,9 @@ h3 {
 
 .sidebar,
 .content,
-.workspace-section {
+.workspace-section,
+.grid,
+.panel {
   min-width: 0;
 }
 
@@ -2269,6 +2543,313 @@ h3 {
   display: grid;
   align-content: start;
   gap: 16px;
+}
+
+.content {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+}
+
+.dashboard-overview {
+  display: grid;
+  gap: 14px;
+}
+
+.dashboard-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 360px);
+  gap: 16px;
+  align-items: stretch;
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.dashboard-hero h2 {
+  color: var(--navy);
+}
+
+.case-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  margin: 18px 0 0;
+  background: var(--line);
+  border: 1px solid var(--line);
+}
+
+.case-facts div {
+  min-width: 0;
+  padding: 12px;
+  background: #fff;
+}
+
+.case-facts dt {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.case-facts dd {
+  margin: 6px 0 0;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+
+.quality-card {
+  display: grid;
+  gap: 8px;
+  align-content: center;
+  min-height: 150px;
+  padding: 18px;
+  border-left: 6px solid var(--line);
+  background: var(--surface-2);
+}
+
+.quality-card span {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.quality-card strong {
+  font-size: 1.2rem;
+}
+
+.quality-card p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.quality-card.ready {
+  border-left-color: #1f7a3a;
+  background: #edf6ea;
+}
+
+.quality-card.warning {
+  border-left-color: #b06a00;
+  background: #fff6df;
+}
+
+.quality-card.blocked {
+  border-left-color: #9f1d1d;
+  background: #fbe8df;
+}
+
+.dashboard-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.dashboard-kpi {
+  display: grid;
+  gap: 7px;
+  min-height: 130px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-top: 5px solid var(--line);
+}
+
+.dashboard-kpi.ready {
+  border-top-color: #1f7a3a;
+  background: #fbfffa;
+}
+
+.dashboard-kpi.warning {
+  border-top-color: #b06a00;
+}
+
+.dashboard-kpi.blocked {
+  border-top-color: #9f1d1d;
+}
+
+.dashboard-kpi.neutral {
+  border-top-color: #233e68;
+}
+
+.dashboard-kpi span {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.dashboard-kpi strong {
+  color: var(--navy);
+  font-size: 1.7rem;
+}
+
+.dashboard-kpi p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.workflow-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+}
+
+.workflow-step {
+  display: grid;
+  gap: 6px;
+  min-height: 106px;
+  padding: 13px;
+  color: var(--ink);
+  background: #fff;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+.workflow-step.ready {
+  background: #edf6ea;
+}
+
+.workflow-step.warning {
+  background: #fff6df;
+}
+
+.workflow-step.blocked {
+  background: #fbe8df;
+}
+
+.workflow-step.neutral {
+  background: #f4f7fa;
+}
+
+.workflow-step span {
+  font-weight: 850;
+}
+
+.workflow-step strong {
+  width: fit-content;
+  min-height: 25px;
+  padding: 3px 8px;
+  color: var(--navy);
+  background: rgba(255, 255, 255, 0.75);
+  font-size: 0.78rem;
+}
+
+.workflow-step small {
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.next-action-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 18px;
+  align-items: center;
+  padding: 16px 18px;
+  color: white;
+  background: var(--navy);
+}
+
+.next-action-bar .eyebrow {
+  color: #d6ecff;
+}
+
+.next-action-bar strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.next-action-bar .primary-action {
+  background: #fff;
+  color: var(--navy);
+  border-color: #fff;
+}
+
+.governance-gates {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.governance-heading h3 {
+  color: var(--navy);
+}
+
+.gate-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.gate-item {
+  display: grid;
+  gap: 6px;
+  min-height: 132px;
+  padding: 13px;
+  background: #fbfbfa;
+  border: 1px solid var(--line);
+  border-left: 5px solid var(--line);
+}
+
+.gate-item.ready {
+  border-left-color: #1f7a3a;
+}
+
+.gate-item.warning {
+  border-left-color: #b06a00;
+}
+
+.gate-item.blocked {
+  border-left-color: #9f1d1d;
+}
+
+.gate-item.neutral {
+  border-left-color: #233e68;
+}
+
+.gate-item span {
+  width: fit-content;
+  min-height: 24px;
+  padding: 3px 8px;
+  color: var(--navy);
+  background: #f4f7fa;
+  font-size: 0.76rem;
+  font-weight: 850;
+}
+
+.gate-item.ready span {
+  color: #155d20;
+  background: #e0f0dc;
+}
+
+.gate-item.warning span {
+  color: #8a5600;
+  background: #fff0c9;
+}
+
+.gate-item.blocked span {
+  color: #9b1200;
+  background: #fbe1d0;
+}
+
+.gate-item strong {
+  color: var(--ink);
+}
+
+.gate-item p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.4;
 }
 
 .panel {
@@ -2364,6 +2945,48 @@ textarea {
   width: 72px;
   height: 48px;
   object-fit: contain;
+}
+
+.case-command {
+  border-top: 4px solid var(--navy);
+}
+
+.case-command-status {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 38px;
+  padding: 8px 10px;
+  background: #f4f7fa;
+  border: 1px solid var(--line);
+}
+
+.case-command dl {
+  display: grid;
+  gap: 1px;
+  margin: 12px 0 0;
+  background: var(--line);
+  border: 1px solid var(--line);
+}
+
+.case-command div {
+  min-width: 0;
+  padding: 9px 10px;
+  background: #fff;
+}
+
+.case-command dt {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 850;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.case-command dd {
+  margin: 5px 0 0;
+  font-weight: 750;
+  overflow-wrap: anywhere;
 }
 
 .brand-placeholder {
@@ -2497,6 +3120,69 @@ textarea {
   gap: 18px;
   align-items: start;
   margin-bottom: 16px;
+}
+
+.document-workflow {
+  display: grid;
+  gap: 16px;
+}
+
+.intake-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+}
+
+.intake-step {
+  display: grid;
+  gap: 7px;
+  min-height: 128px;
+  padding: 14px;
+  background: #fff;
+  border-top: 5px solid var(--line);
+}
+
+.intake-step.ready {
+  border-top-color: #1f7a3a;
+  background: #fbfffa;
+}
+
+.intake-step.warning {
+  border-top-color: #b06a00;
+  background: #fffaf0;
+}
+
+.intake-step.blocked {
+  border-top-color: #9f1d1d;
+  background: #fff7f4;
+}
+
+.intake-step.neutral {
+  border-top-color: #233e68;
+  background: #f7f9fc;
+}
+
+.intake-step span {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  color: white;
+  background: var(--navy);
+  font-size: 0.8rem;
+  font-weight: 900;
+}
+
+.intake-step strong {
+  color: var(--ink);
+}
+
+.intake-step p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.4;
 }
 
 .upload-summary .hint {
@@ -2640,6 +3326,26 @@ textarea {
 
 .upload-warning {
   margin: 16px 0 0;
+}
+
+.recognition-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 18px;
+  align-items: center;
+  padding: 16px;
+  background: #f4f7fa;
+  border: 1px solid var(--line);
+}
+
+.recognition-review h3 {
+  margin-bottom: 8px;
+}
+
+.recognition-review p:not(.eyebrow) {
+  margin: 0 0 5px;
+  color: var(--muted);
+  line-height: 1.45;
 }
 
 .generator-panel,
@@ -2885,6 +3591,119 @@ th {
 
 .prompt-header .hint {
   margin: 6px 0 0;
+}
+
+.research-workflow,
+.report-quality-panel,
+.feedback-guides-panel {
+  display: grid;
+  gap: 16px;
+}
+
+.coverage-grid,
+.report-quality-grid,
+.feedback-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.coverage-item,
+.report-quality-item,
+.feedback-guide-card,
+.research-source-tile {
+  display: grid;
+  gap: 7px;
+  padding: 14px;
+  background: #fbfbfa;
+  border: 1px solid var(--line);
+  border-left: 5px solid var(--line);
+}
+
+.coverage-item.ready,
+.report-quality-item.ready {
+  border-left-color: #1f7a3a;
+}
+
+.coverage-item.warning,
+.report-quality-item.warning {
+  border-left-color: #b06a00;
+}
+
+.coverage-item.blocked,
+.report-quality-item.blocked {
+  border-left-color: #9f1d1d;
+}
+
+.coverage-item.neutral,
+.report-quality-item.neutral {
+  border-left-color: #233e68;
+}
+
+.coverage-item span,
+.report-quality-item span,
+.feedback-guide-card span {
+  width: fit-content;
+  min-height: 24px;
+  padding: 3px 8px;
+  color: var(--navy);
+  background: #f4f7fa;
+  font-size: 0.76rem;
+  font-weight: 850;
+}
+
+.coverage-item.ready span,
+.report-quality-item.ready span {
+  color: #155d20;
+  background: #e0f0dc;
+}
+
+.coverage-item.warning span,
+.report-quality-item.warning span {
+  color: #8a5600;
+  background: #fff0c9;
+}
+
+.coverage-item.blocked span,
+.report-quality-item.blocked span {
+  color: #9b1200;
+  background: #fbe1d0;
+}
+
+.coverage-item p,
+.report-quality-item p,
+.feedback-guide-card p,
+.background-output-map p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.research-source-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.research-source-tile a {
+  color: var(--brand);
+  overflow-wrap: anywhere;
+}
+
+.feedback-guide-card {
+  border-left-color: var(--navy);
+}
+
+.feedback-guide-card h4 {
+  margin: 0;
+  color: var(--navy);
+}
+
+.feedback-guide-card ul {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  color: var(--muted);
+  line-height: 1.45;
 }
 
 .compiled-prompt {
@@ -3294,6 +4113,16 @@ th {
 @media (max-width: 980px) {
   .workspace {
     grid-template-columns: 1fr;
+    width: 100%;
+    max-width: 100%;
+    padding: 16px;
+    overflow-x: hidden;
+  }
+
+  .content {
+    order: -1;
+    max-width: 100%;
+    overflow-x: hidden;
   }
 
   .topbar {
@@ -3303,12 +4132,24 @@ th {
   }
 
   .grid.two,
+  .dashboard-hero,
+  .dashboard-kpis,
+  .workflow-strip,
+  .intake-steps,
+  .coverage-grid,
+  .report-quality-grid,
+  .feedback-guide-grid,
+  .research-source-strip,
+  .next-action-bar,
+  .case-facts,
+  .gate-list,
   .input-grid,
   .upload-grid,
   .check-grid,
   .prompt-header,
   .chapter-editor-row,
   .generator-panel,
+  .recognition-review,
   .report-type-panel,
   .generation-status,
   .anonymization-row,
